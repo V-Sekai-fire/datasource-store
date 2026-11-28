@@ -2899,6 +2899,30 @@ static int vfs_time(sqlite3_vfs *vfs, double *out) {
 	return rc;
 }
 
+// Loadable extensions (`load_extension`, sqlite-vec) call the connection's own VFS for
+// dlopen. Without these four, SQLite called a NULL pointer and the process died.
+// They go to the base VFS; a base built without extension loading answers with an error.
+static void *vfs_dlopen(sqlite3_vfs *vfs, const char *path) {
+	(void)vfs;
+	return g_base->xDlOpen ? g_base->xDlOpen(g_base, path) : NULL;
+}
+static void vfs_dlerror(sqlite3_vfs *vfs, int n, char *msg) {
+	(void)vfs;
+	if (g_base->xDlError) {
+		g_base->xDlError(g_base, n, msg);
+	} else if (n > 0) {
+		snprintf(msg, (size_t)n, "extension loading is not available");
+	}
+}
+static void (*vfs_dlsym(sqlite3_vfs *vfs, void *handle, const char *sym))(void) {
+	(void)vfs;
+	return g_base->xDlSym ? g_base->xDlSym(g_base, handle, sym) : NULL;
+}
+static void vfs_dlclose(sqlite3_vfs *vfs, void *handle) {
+	(void)vfs;
+	if (g_base->xDlClose) g_base->xDlClose(g_base, handle);
+}
+
 static sqlite3_vfs FDB_VFS = {
 	.iVersion = 2,
 	.szOsFile = sizeof(FdbFile),
@@ -2908,6 +2932,10 @@ static sqlite3_vfs FDB_VFS = {
 	.xDelete = vfs_delete,
 	.xAccess = vfs_access,
 	.xFullPathname = vfs_fullpath,
+	.xDlOpen = vfs_dlopen,
+	.xDlError = vfs_dlerror,
+	.xDlSym = vfs_dlsym,
+	.xDlClose = vfs_dlclose,
 	.xRandomness = vfs_randomness,
 	.xSleep = vfs_sleep,
 	.xCurrentTime = vfs_time,
